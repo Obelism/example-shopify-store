@@ -1,6 +1,6 @@
 # Photo Studio example store
 
-An example print shop for a fictional photographer that shows how Obelism works on a real storefront. It is built on the Vercel Shop template (a Next.js storefront for Shopify, deployed to Vercel, with agent skills in `.agents/skills/`) without its Eve shopping agent.
+An example print shop for a fictional photographer that shows how Obelism works on a real storefront. It is built on the Vercel Shop template (a Next.js storefront for Shopify, deployed to Vercel, with agent skills in `.agents/skills/`) without its Eve shopping agent. On this branch Storyblok is the CMS.
 
 ## Owners
 
@@ -18,27 +18,27 @@ Every feature belongs to exactly one owner. If a change cannot name its owner, o
 - Lives in: `app/`, `components/`, `lib/<domain>/{index,server,client,action}.ts`, `lib/config/`, `next.config.ts`, `proxy.ts`; the answer-engine surface in `lib/markdown/**`, `lib/seo/**`, `app/md/**`, `app/llms.txt/`, `app/sitemap*`, `app/robots.ts`, `components/schema/`.
 - Must not: mutate the cart through Server Actions, refresh tokens in Server Components, invalidate public caches for cart changes.
 
-**Obelism Content owns editorial content**: pages, series and print stories, editable in Content's canvas and on the site.
+**Storyblok owns editorial content**: pages, series and print stories, editable in Storyblok's Visual Editor.
 
-- Lives in: `content/` (the model file, generated `content-types.ts`, delivery examples), `lib/cms/**`, `components/cms/**`, `app/[slug]`, `app/cms/[...path]` (site editing), `app/api/webhooks/content`.
-- The model is `content/content-model.json`: change it there, run `npx content model plan` then `apply` (needs `CONTENT_MANAGEMENT_TOKEN`), and regenerate types with `npx content types --file content/content-model.json`. Don't edit `content-types.ts` by hand. CI plans on pull requests and applies to develop on merge (`.github/workflows/content-model.yml`).
-- Published content is read through the cached `get*` functions in `lib/cms/server.ts` and rendered in the static shell; `CmsEntry` swaps in a draft only for a request carrying an editor's token (the canvas's `cms_token`, or the site-editing cookie in draft mode). Never read drafts because `cms_preview` is set, and never cache them.
-- Blocks render client-side in `components/cms/cms-body-client.tsx` with `useLiveEntry` and `editable(block)`; Shopify data for featured blocks is resolved on the server in `components/cms/cms-body.tsx`.
-- Content assets load from Content's image API through the `next/image` loader, not Next's optimizer.
+- Lives in: `content/schema.ts`, `lib/cms/**`, `components/cms/**`, `app/[slug]`, `app/api/webhooks/storyblok`.
+- The schema is `content/schema.ts` (`@storyblok/schema`); story and block types are inferred from it in `lib/cms/types.ts`, so there is no generated file. Push changes with `STORYBLOK_LOGIN=pat STORYBLOK_TOKEN=$STORYBLOK_PERSONAL_ACCESS_TOKEN STORYBLOK_REGION=eu npx storyblok schema push content/schema.ts --space $STORYBLOK_SPACE_ID --no-write-components` (`--dry-run` first). Shopify fields use the `sb-shopify-v2` plugin with the store from `NEXT_PUBLIC_SHOPIFY_STORE_DOMAIN`; series and print pages live in the `collections` and `products` folders and are found by the Shopify GID they hold.
+- Published content is read through the cached `get*` functions in `lib/cms/server.ts` and rendered in the static shell; `CmsEntry` swaps in a draft, read with `STORYBLOK_PREVIEW_TOKEN`, only for a request whose `_storyblok_tk[*]` preview token verifies. Never read drafts because `_storyblok` is set, and never cache them.
+- Blocks render client-side in `components/cms/cms-body-client.tsx` with `useStoryblokState` and `storyblokEditable(block)`; Shopify data for featured blocks is resolved on the server in `components/cms/cms-body.tsx`.
+- Storyblok assets load from Storyblok's Image Service through the `next/image` loader, not Next's optimizer.
 
 **Obelism Numbers owns analytics**: page views, clicks, web vitals and the shop's events.
 
 - Lives in: `lib/numbers/**` (with the space settings it shares with Improve in `lib/obelism/**`), `components/analytics/numbers-tracker.tsx`, and the calls in `components/analytics/trackers.tsx`, `components/product-detail/buy-buttons.tsx`, `lib/cart/client.ts` and the `orders/paid` branch of `app/api/webhooks/shopify`.
 - Send events with `trackEvent` from `lib/numbers/client.ts`, using GA4 names and a stable scope (`product_page`, `product_form`, `cart`, `checkout`); put what varies, like the print, in `params`. Funnels and Improve goals match on event plus scope, so a per-item scope breaks them.
-- Tag clickable elements with a stable `data-numbers-id`; Content blocks use their `_uid`, which is what the canvas shows click rates for.
-- Nothing is sent while an editor works in Content (`cms_token` in the URL or the site-editing cookie), or when the `NEXT_PUBLIC_OBELISM_*` values are missing.
+- Tag clickable elements with a stable `data-numbers-id`; Storyblok blocks use their `_uid`.
+- Nothing is sent while an editor works in the Visual Editor (`_storyblok` in the URL), or when the `NEXT_PUBLIC_OBELISM_*` values are missing.
 - `purchase` comes from the server: the visitor id rides on each cart line as the hidden `_obelism_visitor_id` attribute, and the `orders/paid` webhook sends it with `OBELISM_API_TOKEN`.
 
 **Obelism Improve owns A/B tests and feature flags.**
 
-- Lives in: `lib/improve/**`, `components/improve/**`, `app/api/webhooks/improve`, and its call sites: `seedImproveCookies` in `proxy.ts`, `ImproveHead` and the `shipping-banner` flag in `app/layout.tsx`, the `print-page-details` test in `components/product-detail/product-detail-section.tsx`, and the improve-block branch of `components/cms/cms-body-client.tsx` (with `everyBlock` in `lib/cms/index.ts`).
+- Lives in: `lib/improve/**`, `components/improve/**`, `app/api/webhooks/improve`, and its call sites: `seedImproveCookies` in `proxy.ts`, `ImproveHead` and the `shipping-banner` flag in `app/layout.tsx`, and the `print-page-details` test in `components/product-detail/product-detail-section.tsx`.
 - Pages are prerendered and carry every option of every placement. `proxy.ts` decides the visitor's variants on page requests with `seedTestCookies` and sets them as cookies; `ImproveHead` (root layout) marks `<html>` with each running test's option from its cookie before the body paints, and its CSS shows that option, or the placement's fallback when the test isn't running or the cookie names an unknown option. Never pick a variant during render.
-- Put a test or flag in code with `ImproveVariants` (`fallback`, `kind`, `slug`, a node per option slug); it records the exposure after paint. Editors put them in Content with the built-in improve block: `instant` blocks render every variant, `after-load` blocks (below the page type's `aboveTheFold`) swap in after mount.
+- Put a test or flag in code with `ImproveVariants` (`fallback`, `kind`, `slug`, a node per option slug); it records the exposure after paint.
 - Goals are Numbers events by name and scope (see Numbers above). The datafile behind `ImproveHead` is cached (`getImproveConfig`, tag `improve`) and refreshed by the Improve webhook.
 
 ## Describe the product, not the change
@@ -63,7 +63,7 @@ Agent folders hold only `.agents/skills/` and its `.claude/skills` symlink; edit
 
 ## Commands
 
-- npm 11+ and Node 26 (`devEngines` refuses other package managers and downloads Node on mismatch). `npm run dev` refuses to start without the required Shopify and Content values in `.env.local` (see `.env.example`); `next typegen` is exempt.
+- npm 11+ and Node 26 (`devEngines` refuses other package managers and downloads Node on mismatch). `npm run dev` refuses to start without the required Shopify and Storyblok values in `.env.local` (see `.env.example`); `next typegen` is exempt.
 - `npm run lint` (oxlint + `oxfmt --check`), `npm run format` to fix, `npm run typecheck` (`next typegen && tsc --noEmit`; plain `tsc` fails on a fresh checkout), `npm run build` for prerender errors.
 
 ## Template releases

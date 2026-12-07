@@ -7,7 +7,7 @@ import { CmsEntry } from "@/components/cms/cms-entry";
 import { Container } from "@/components/ui/container";
 import { Page } from "@/components/ui/page";
 import { Skeleton } from "@/components/ui/skeleton";
-import { HOME_PATH } from "@/lib/cms";
+import { HOME_PATH, isCmsSlug } from "@/lib/cms";
 import { getCmsPage, getCmsPagePaths, pageQuery } from "@/lib/cms/server";
 import { buildAlternates, buildOpenGraph } from "@/lib/seo";
 import { PLACEHOLDER_HANDLE } from "@/lib/static-params";
@@ -22,10 +22,10 @@ export async function generateStaticParams() {
 
 export async function generateMetadata({ params }: PageProps<"/[slug]">): Promise<Metadata> {
   const { slug } = await params;
-  const page = slug === PLACEHOLDER_HANDLE ? null : await getCmsPage(slug);
+  const page = isCmsSlug(slug) ? await getCmsPage(slug) : null;
   if (!page) return {};
-  const title = page.fields.title ?? page.name;
-  const description = page.fields.description ?? undefined;
+  const title = page.content.title || page.name;
+  const description = page.content.description || undefined;
   return {
     title,
     description,
@@ -48,13 +48,13 @@ export default function ContentPage({ params, searchParams }: PageProps<"/[slug]
 
 async function ContentPageContent({ params, searchParams }: PageProps<"/[slug]">) {
   const { slug } = await params;
-  if (slug === HOME_PATH) notFound();
-  const published = slug === PLACEHOLDER_HANDLE ? null : await getCmsPage(slug);
+  if (slug === HOME_PATH || (slug !== PLACEHOLDER_HANDLE && !isCmsSlug(slug))) notFound();
+  const published = isCmsSlug(slug) ? await getCmsPage(slug) : null;
   return (
     <CmsEntry published={published} query={pageQuery(slug)} required searchParams={searchParams}>
       {(entry) => (
         <article className={styles.article}>
-          <h1 className={styles.title}>{entry.fields.title}</h1>
+          <h1 className={styles.title}>{entry.content.title}</h1>
           <CmsBody entry={entry} />
         </article>
       )}

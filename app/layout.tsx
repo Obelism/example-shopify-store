@@ -10,7 +10,6 @@ import { AnalyticsComponents } from "@/components/analytics";
 import { CartUI } from "@/components/cart/cart-ui";
 import { CartProviderWrapper } from "@/components/cart/context";
 import { CartStandardActionsScript } from "@/components/cart/standard-actions";
-import { CmsBridge } from "@/components/cms/cms-bridge";
 import { Footer } from "@/components/footer";
 import { ImproveHead } from "@/components/improve/improve-head";
 import { ImproveVariants } from "@/components/improve/improve-variants";
@@ -69,7 +68,6 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           Skip to content
         </a>
         <SiteSchema />
-        <CmsBridge />
 
         <ImproveVariants
           fallback="off"

@@ -19,12 +19,12 @@ function assertRequiredEnv(phase: string) {
   if (process.argv.includes("typegen")) return;
 
   const missingRequired = [
-    "CONTENT_DELIVERY_TOKEN",
-    "CONTENT_ENVIRONMENT",
-    "CONTENT_SPACE_ID",
     "NEXT_PUBLIC_SHOPIFY_SHOP_ID",
     "NEXT_PUBLIC_SHOPIFY_STOREFRONT_ACCESS_TOKEN",
     "NEXT_PUBLIC_SHOPIFY_STORE_DOMAIN",
+    "STORYBLOK_PREVIEW_TOKEN",
+    "STORYBLOK_PUBLIC_TOKEN",
+    "STORYBLOK_SPACE_ID",
   ].filter((key) => !process.env[key]);
 
   if (missingRequired.length > 0) {

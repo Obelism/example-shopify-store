@@ -11,9 +11,7 @@
     ".agents/**",
     ".claude/**",
     "app/.well-known/**",
-    "components/ai-elements/**",
-    "content/content-types.ts",
-    "content/examples/**"
+    "components/ai-elements/**"
   ],
   "plugins": ["typescript", "react", "nextjs"],
   "rules": {
