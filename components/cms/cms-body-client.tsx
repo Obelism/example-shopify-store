@@ -13,7 +13,14 @@ import Image, { type ImageLoader } from "next/image";
 import { CollectionCard } from "@/components/collections/collection-card";
 import { Price } from "@/components/product/price";
 import { Link } from "@/components/ui/link";
-import { assetDimensions, multilinkHref, shopifyIds, storyUrl } from "@/lib/cms";
+import {
+  assetDimensions,
+  isStoryblokAsset,
+  multilinkHref,
+  shopifyId,
+  shopifyIds,
+  storyUrl,
+} from "@/lib/cms";
 import type { CmsBlock, CmsBodyBlock, CmsBodyEntry } from "@/lib/cms/types";
 import type { CollectionWithThumbnail } from "@/lib/collections/types";
 import type { ProductCard } from "@/lib/product/types";
@@ -42,7 +49,7 @@ export function CmsBodyClient({
   return (
     <div {...storyblokEditable(live.content)} className={cn(styles.body, className)}>
       {blocks.map((block) => (
-        <CmsBlock
+        <BodyBlock
           key={block._uid}
           block={block}
           collections={collections}
@@ -54,14 +61,14 @@ export function CmsBodyClient({
   );
 }
 
-interface CmsBlockProps {
+interface BodyBlockProps {
   block: CmsBodyBlock;
   collections: CollectionWithThumbnail[];
   introHeading: "h1" | "h2";
   products: ProductCard[];
 }
 
-function CmsBlock({ block, collections, introHeading, products }: CmsBlockProps) {
+function BodyBlock({ block, collections, introHeading, products }: BodyBlockProps) {
   switch (block.component) {
     case "intro":
       return <IntroBlock block={block} heading={introHeading} />;
@@ -80,13 +87,12 @@ function CmsBlock({ block, collections, introHeading, products }: CmsBlockProps)
   }
 }
 
-// Numbers counts clicks per block under its uid.
 function trackedBlock(block: { _editable?: string; _uid: string }) {
   return { ...storyblokEditable(block), "data-numbers-id": block._uid };
 }
 
 // Storyblok stores what editors type, so only site paths, anchors and web, mail or phone links render.
-const SAFE_HREF = /^(\/(?!\/)|#|https?:|mailto:|tel:)/i;
+const SAFE_HREF = /^(\/(?![/\\])|#|https?:|mailto:|tel:)/i;
 
 function safeHref(value: string | null | undefined) {
   return value && SAFE_HREF.test(value) ? value : null;
@@ -94,7 +100,7 @@ function safeHref(value: string | null | undefined) {
 
 function richTextHref({ anchor, href, linktype }: StoryblokReactRichTextProps<"link">["attrs"]) {
   if (!href) return null;
-  if (linktype === "story") return `${storyUrl(href)}${anchor ? `#${anchor}` : ""}`;
+  if (linktype === "story") return storyUrl(href, anchor);
   if (linktype === "email" && !href.startsWith("mailto:")) return `mailto:${href}`;
   return href;
 }
@@ -182,7 +188,8 @@ interface ImageBlockViewProps {
 
 function ImageBlockView({ block }: ImageBlockViewProps) {
   const { image } = block;
-  const size = image?.filename ? assetDimensions(image.filename) : null;
+  const size =
+    image?.filename && isStoryblokAsset(image.filename) ? assetDimensions(image.filename) : null;
   if (!image || !size) return null;
   return (
     <figure
@@ -250,7 +257,7 @@ interface FeaturedPrintBlockProps {
 }
 
 function FeaturedPrintBlock({ block, products }: FeaturedPrintBlockProps) {
-  const productId = shopifyIds(block.product)[0];
+  const productId = shopifyId(block.product);
   const product = products.find(({ id }) => id === productId);
   if (!product) return null;
   const image = product.featuredImage;

@@ -1,14 +1,24 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash } from "node:crypto";
 
 import { type CacheProvider, ClientError, createApiClient } from "@storyblok/api-client";
 import { cacheLife, cacheTag, io } from "next/cache";
 
 import type { Schema } from "@/content/schema";
 
-import { HOME_PATH, shopifyIds } from "./index";
+import { HOME_PATH, isCmsSlug, shopifyId } from "./index";
+import { matchesHexDigest } from "./request";
 import type { CmsClient, CmsQuery, CmsStory, ShopifyPluginValue } from "./types";
 
 type Region = NonNullable<Parameters<typeof createApiClient>[0]["region"]>;
+
+const REGIONS: readonly Region[] = ["ap", "ca", "cn", "eu", "us"];
+
+function storyblokRegion(): Region {
+  const value = process.env.STORYBLOK_REGION ?? "eu";
+  const region = REGIONS.find((candidate) => candidate === value);
+  if (!region) throw new Error(`STORYBLOK_REGION must be one of ${REGIONS.join(", ")}.`);
+  return region;
+}
 
 type SearchParams = Record<string, string | string[] | undefined>;
 
@@ -28,7 +38,7 @@ function createClient(accessToken: string, init?: RequestInit): CmsClient {
     circularRelations: false,
     fetch: init ? (input, options) => fetch(input, { ...options, ...init }) : undefined,
     inlineLinks: true,
-    region: (process.env.STORYBLOK_REGION ?? "eu") as Region,
+    region: storyblokRegion(),
     throwOnError: false,
   }).withTypes<Schema>();
 }
@@ -46,6 +56,7 @@ function ofType<TName extends "page" | "printPage" | "seriesPage">(
 export const pageQuery =
   (path: string): CmsQuery<CmsStory<"page">> =>
   async (client, version) => {
+    if (!isCmsSlug(path)) return null;
     const { data, error } = await client.stories.get(path, {
       query: { resolve_links: "url", version },
     });
@@ -73,7 +84,7 @@ function storyByShopifyId<TName extends "printPage" | "seriesPage">(
     if (error) throw error;
     for (const candidate of data?.stories ?? []) {
       const story = ofType(candidate, contentType);
-      if (story && shopifyIds(field(story))[0] === id) return story;
+      if (story && shopifyId(field(story)) === id) return story;
     }
     return null;
   };
@@ -120,6 +131,7 @@ export async function getCmsPagePaths(): Promise<string[]> {
 }
 
 const PREVIEW_TOKEN_MAX_AGE = 3600;
+const PREVIEW_TOKEN_MAX_SKEW = 60;
 
 function param(searchParams: SearchParams, key: string): string | undefined {
   const value = searchParams[key];
@@ -134,12 +146,17 @@ function hasValidPreviewToken(searchParams: SearchParams): boolean {
   const space = param(searchParams, "_storyblok_tk[space_id]");
   const timestamp = param(searchParams, "_storyblok_tk[timestamp]");
   const token = param(searchParams, "_storyblok_tk[token]");
-  if (space !== spaceId || !timestamp || !token || !/^[\da-f]{40}$/i.test(token)) return false;
+  if (space !== spaceId || !timestamp) return false;
   const issuedAt = Number(timestamp);
-  if (!Number.isInteger(issuedAt) || issuedAt <= Date.now() / 1000 - PREVIEW_TOKEN_MAX_AGE)
+  const now = Date.now() / 1000;
+  if (
+    !Number.isInteger(issuedAt) ||
+    issuedAt <= now - PREVIEW_TOKEN_MAX_AGE ||
+    issuedAt > now + PREVIEW_TOKEN_MAX_SKEW
+  )
     return false;
   const expected = createHash("sha1").update(`${spaceId}:${previewToken}:${timestamp}`).digest();
-  return timingSafeEqual(Buffer.from(token, "hex"), expected);
+  return matchesHexDigest(token, expected);
 }
 
 export async function readDraft<TStory>(
