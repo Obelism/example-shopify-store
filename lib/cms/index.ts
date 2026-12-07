@@ -1,34 +1,44 @@
-import type { Block, ImproveBlock } from "@obelism/content";
-import { isImproveBlock, pickImproveVariant } from "@obelism/content";
+import type { CmsBlock, ShopifyPluginValue } from "./types";
 
 export const HOME_PATH = "home";
 
-export function resolveBlocks<TBlock extends Block>(
-  blocks: (TBlock | ImproveBlock<TBlock>)[] | null | undefined,
-): TBlock[] {
-  return (blocks ?? []).flatMap((block) =>
-    isImproveBlock(block)
-      ? pickImproveVariant(block as ImproveBlock<TBlock>, null)
-      : [block as TBlock],
-  );
+export function storyUrl(fullSlug: string): string {
+  const slug = fullSlug.replace(/^\/+|\/+$/g, "");
+  return slug === HOME_PATH || slug === "" ? "/" : `/${slug}`;
 }
 
-/** Every block any visitor can see: each improve block's variants, not only its fallback. */
-export function everyBlock<TBlock extends Block>(
-  blocks: (TBlock | ImproveBlock<TBlock>)[] | null | undefined,
-): TBlock[] {
-  return (blocks ?? []).flatMap((block) =>
-    isImproveBlock(block)
-      ? Object.values((block as ImproveBlock<TBlock>).variants ?? {}).flat()
-      : [block as TBlock],
-  );
+type Multilink = NonNullable<CmsBlock<"linkItem">["link"]>;
+
+export function multilinkHref(link: Multilink | null | undefined): string | null {
+  if (!link) return null;
+  switch (link.linktype) {
+    case "story": {
+      const story = link.story;
+      const slug = story && "full_slug" in story ? story.full_slug : link.cached_url;
+      if (!slug) return null;
+      return `${storyUrl(slug)}${link.anchor ? `#${link.anchor}` : ""}`;
+    }
+    case "url":
+      return link.url || link.cached_url || null;
+    case "email": {
+      const email = link.email || link.url;
+      return email ? `mailto:${email}` : null;
+    }
+    default:
+      return null;
+  }
 }
 
-const ENVIRONMENTS = ["develop", "staging", "production"] as const;
+// Storyblok puts an image's original size in its path: /f/<space>/<width>x<height>/<hash>/<name>.
+export function assetDimensions(filename: string): { height: number; width: number } | null {
+  const match = /\/f\/\d+\/(\d+)x(\d+)\//.exec(filename);
+  if (!match) return null;
+  const width = Number(match[1]);
+  const height = Number(match[2]);
+  return width && height ? { height, width } : null;
+}
 
-export function parseContentEnvironment(value: string | undefined): (typeof ENVIRONMENTS)[number] {
-  const environment = ENVIRONMENTS.find((candidate) => candidate === value);
-  if (!environment)
-    throw new Error(`CONTENT_ENVIRONMENT must be one of ${ENVIRONMENTS.join(", ")}.`);
-  return environment;
+export function shopifyIds(value: ShopifyPluginValue | null | undefined): string[] {
+  if (!value || typeof value !== "object" || !Array.isArray(value.items)) return [];
+  return value.items.flatMap((item) => (typeof item?.id === "string" ? [item.id] : []));
 }

@@ -48,3 +48,6 @@ progress.txt
 
 # opensrc - source code for packages
 opensrc/
+
+# storyblok cli
+.storyblok/

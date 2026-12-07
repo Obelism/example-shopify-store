@@ -8,11 +8,11 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
-        // Obelism Content's canvas shows the site in a frame.
+        // Storyblok's Visual Editor shows the site in a frame.
         headers: [
           {
             key: "Content-Security-Policy",
-            value: "frame-ancestors 'self' https://content.obelism.studio",
+            value: "frame-ancestors 'self' https://app.storyblok.com",
           },
         ],
         source: "/:path*",
@@ -36,7 +36,7 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   reactCompiler: true,
   async redirects() {
-    // Content's canvas opens the home entry at its path.
+    // The Visual Editor opens the home story at its slug.
     return [{ destination: "/", permanent: false, source: `/${HOME_PATH}` }];
   },
 };

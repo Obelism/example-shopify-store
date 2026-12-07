@@ -14,8 +14,8 @@ import styles from "./page.module.css";
 
 export async function generateMetadata(): Promise<Metadata> {
   const page = await getCmsPage(HOME_PATH);
-  const title = page?.fields.title ?? "Work";
-  const description = page?.fields.description ?? shopConfig.site.description;
+  const title = page?.content.title || "Work";
+  const description = page?.content.description || shopConfig.site.description;
   return {
     title: `${title} | ${shopConfig.site.name}`,
     description,

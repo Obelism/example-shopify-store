@@ -1,27 +1,21 @@
 "use client";
 
-import { type ImproveBlock, imageUrl, isImproveBlock, linkHref } from "@obelism/content";
-import { editable, RichText, type RichTextMarkProps, useLiveEntry } from "@obelism/content-react";
+import {
+  type StoryblokReactRichTextComponentMap,
+  type StoryblokReactRichTextProps,
+  StoryblokRichText,
+  storyblokEditable,
+  useStoryblokState,
+} from "@storyblok/react";
 import { cn } from "cn";
 import Image, { type ImageLoader } from "next/image";
-import { useEffect, useSyncExternalStore } from "react";
 
 import { CollectionCard } from "@/components/collections/collection-card";
-import { ImproveVariants } from "@/components/improve/improve-variants";
 import { Price } from "@/components/product/price";
 import { Link } from "@/components/ui/link";
-import type {
-  FeaturedPrint,
-  FeaturedSeries,
-  Image as ImageBlock,
-  Intro,
-  Quote,
-  Text,
-} from "@/content/content-types";
-import { HOME_PATH, resolveBlocks } from "@/lib/cms";
-import type { CmsBodyBlock, CmsBodyEntry } from "@/lib/cms/types";
+import { assetDimensions, multilinkHref, shopifyIds, storyUrl } from "@/lib/cms";
+import type { CmsBlock, CmsBodyBlock, CmsBodyEntry } from "@/lib/cms/types";
 import type { CollectionWithThumbnail } from "@/lib/collections/types";
-import { recordExposure } from "@/lib/improve/client";
 import type { ProductCard } from "@/lib/product/types";
 
 import styles from "./cms-body-client.module.css";
@@ -34,6 +28,8 @@ interface CmsBodyClientProps {
   products: ProductCard[];
 }
 
+const BRIDGE_OPTIONS = { bridgeOptions: { resolveLinks: "url" as const } };
+
 export function CmsBodyClient({
   className,
   collections,
@@ -41,82 +37,21 @@ export function CmsBodyClient({
   introHeading,
   products,
 }: CmsBodyClientProps) {
-  const live = useLiveEntry(entry);
+  const live = useStoryblokState(entry, BRIDGE_OPTIONS);
+  const blocks: CmsBodyBlock[] = live.content.body ?? [];
   return (
-    <div {...editable(live)} className={cn(styles.body, className)}>
-      {(live.fields.body ?? []).map((block) =>
-        isImproveBlock(block) ? (
-          <ImproveBlockView
-            key={block._uid}
-            block={block}
-            collections={collections}
-            introHeading={introHeading}
-            products={products}
-          />
-        ) : (
-          <CmsBlock
-            key={block._uid}
-            block={block}
-            collections={collections}
-            introHeading={introHeading}
-            products={products}
-          />
-        ),
-      )}
+    <div {...storyblokEditable(live.content)} className={cn(styles.body, className)}>
+      {blocks.map((block) => (
+        <CmsBlock
+          key={block._uid}
+          block={block}
+          collections={collections}
+          introHeading={introHeading}
+          products={products}
+        />
+      ))}
     </div>
   );
-}
-
-interface ImproveBlockViewProps extends Omit<CmsBlockProps, "block"> {
-  block: ImproveBlock<CmsBodyBlock>;
-}
-
-function ImproveBlockView({ block, ...props }: ImproveBlockViewProps) {
-  const variants = block.variants ?? {};
-  const fallback =
-    block.fallback && Object.hasOwn(variants, block.fallback)
-      ? block.fallback
-      : Object.keys(variants)[0];
-  if (!fallback) return null;
-  if (block.mode === "after-load") {
-    return <AfterLoadVariants block={block} fallback={fallback} {...props} />;
-  }
-  return (
-    <ImproveVariants
-      fallback={fallback}
-      kind={block.kind}
-      slug={block.slug}
-      variants={Object.fromEntries(
-        Object.entries(variants).map(([option, blocks]) => [
-          option,
-          blocks.map((child) => <CmsBlock key={child._uid} block={child} {...props} />),
-        ]),
-      )}
-    />
-  );
-}
-
-interface AfterLoadVariantsProps extends ImproveBlockViewProps {
-  fallback: string;
-}
-
-// Below the page type's fold only the fallback is in the markup; the visitor's variant swaps in after mount, and only then counts as seen.
-const subscribeNoop = () => () => {};
-
-function AfterLoadVariants({ block, fallback, ...props }: AfterLoadVariantsProps) {
-  const { kind, slug, variants } = block;
-  const chosen = useSyncExternalStore(
-    subscribeNoop,
-    () => document.documentElement.getAttribute(`data-imp-${slug}`),
-    () => null,
-  );
-  const option = chosen && variants && Object.hasOwn(variants, chosen) ? chosen : fallback;
-  useEffect(() => {
-    if (option !== fallback) void recordExposure(kind, slug);
-  }, [fallback, kind, option, slug]);
-  return (variants?.[option] ?? []).map((child) => (
-    <CmsBlock key={child._uid} block={child} {...props} />
-  ));
 }
 
 interface CmsBlockProps {
@@ -127,7 +62,7 @@ interface CmsBlockProps {
 }
 
 function CmsBlock({ block, collections, introHeading, products }: CmsBlockProps) {
-  switch (block._type) {
+  switch (block.component) {
     case "intro":
       return <IntroBlock block={block} heading={introHeading} />;
     case "text":
@@ -145,24 +80,27 @@ function CmsBlock({ block, collections, introHeading, products }: CmsBlockProps)
   }
 }
 
-// Numbers counts clicks per block under its uid, which is what Content's canvas reads for each block's click rate.
-function trackedBlock(block: { _uid: string }) {
-  return { ...editable(block), "data-numbers-id": block._uid };
+// Numbers counts clicks per block under its uid.
+function trackedBlock(block: { _editable?: string; _uid: string }) {
+  return { ...storyblokEditable(block), "data-numbers-id": block._uid };
 }
 
-// Content stores what editors type, so only site paths, anchors and web, mail or phone links render.
+// Storyblok stores what editors type, so only site paths, anchors and web, mail or phone links render.
 const SAFE_HREF = /^(\/(?!\/)|#|https?:|mailto:|tel:)/i;
 
 function safeHref(value: string | null | undefined) {
   return value && SAFE_HREF.test(value) ? value : null;
 }
 
-function href(link: Parameters<typeof linkHref>[0]) {
-  return safeHref(linkHref(link, { url: (path) => (path === HOME_PATH ? "/" : `/${path}`) }));
+function richTextHref({ anchor, href, linktype }: StoryblokReactRichTextProps<"link">["attrs"]) {
+  if (!href) return null;
+  if (linktype === "story") return `${storyUrl(href)}${anchor ? `#${anchor}` : ""}`;
+  if (linktype === "email" && !href.startsWith("mailto:")) return `mailto:${href}`;
+  return href;
 }
 
-function LinkMark({ children, mark }: RichTextMarkProps) {
-  const target = safeHref(typeof mark.attrs?.href === "string" ? mark.attrs.href : null);
+function LinkMark({ attrs, children }: StoryblokReactRichTextProps<"link">) {
+  const target = safeHref(richTextHref(attrs));
   if (!target) return <>{children}</>;
   return (
     <Link href={target} className={styles.linkMark}>
@@ -171,36 +109,37 @@ function LinkMark({ children, mark }: RichTextMarkProps) {
   );
 }
 
-const RICH_TEXT_MARKS = { link: LinkMark };
+const RICH_TEXT_COMPONENTS: StoryblokReactRichTextComponentMap = { link: LinkMark };
 
 interface ProseProps {
-  document: Text["text"];
+  document: CmsBlock<"text">["text"] | null | undefined;
 }
 
 function Prose({ document }: ProseProps) {
   return (
     <div className={styles.prose}>
-      <RichText document={document} marks={RICH_TEXT_MARKS} />
+      <StoryblokRichText components={RICH_TEXT_COMPONENTS} document={document} />
     </div>
   );
 }
 
 interface IntroBlockProps {
-  block: Intro;
+  block: CmsBlock<"intro">;
   heading: "h1" | "h2";
 }
 
 function IntroBlock({ block, heading: Heading }: IntroBlockProps) {
+  const links = block.links ?? [];
   return (
     <section {...trackedBlock(block)} className={styles.intro}>
       {block.heading ? <Heading className={styles.introHeading}>{block.heading}</Heading> : null}
       <div className={styles.introText}>
         <Prose document={block.text} />
       </div>
-      {resolveBlocks(block.links).length > 0 ? (
+      {links.length > 0 ? (
         <nav aria-label={block.heading ?? "Links"} className={styles.introLinks}>
-          {resolveBlocks(block.links).map((item) => {
-            const target = href(item.link);
+          {links.map((item) => {
+            const target = safeHref(multilinkHref(item.link));
             return target ? (
               <Link
                 key={item._uid}
@@ -219,7 +158,7 @@ function IntroBlock({ block, heading: Heading }: IntroBlockProps) {
 }
 
 interface TextBlockProps {
-  block: Text;
+  block: CmsBlock<"text">;
 }
 
 function TextBlock({ block }: TextBlockProps) {
@@ -231,33 +170,33 @@ function TextBlock({ block }: TextBlockProps) {
   );
 }
 
-// Content resizes and re-encodes its own assets, so Next's optimizer is skipped for them.
-const contentImageLoader: ImageLoader = ({ quality, src, width }) =>
-  imageUrl(src, { format: "auto", q: quality ?? 75, w: width });
+// Storyblok's Image Service resizes and re-encodes its own assets, so Next's optimizer is skipped for them.
+const storyblokImageLoader: ImageLoader = ({ quality, src, width }) =>
+  `${src}/m/${width}x0/filters:quality(${quality ?? 75})`;
 
 const IMAGE_WIDTHS = { full: null, narrow: styles.narrow, wide: styles.wide } as const;
 
 interface ImageBlockViewProps {
-  block: ImageBlock;
+  block: CmsBlock<"image">;
 }
 
 function ImageBlockView({ block }: ImageBlockViewProps) {
   const { image } = block;
-  if (!image?.width || !image.height) return null;
-  const alt = typeof image.alt === "string" ? image.alt : (Object.values(image.alt ?? {})[0] ?? "");
+  const size = image?.filename ? assetDimensions(image.filename) : null;
+  if (!image || !size) return null;
   return (
     <figure
       {...trackedBlock(block)}
-      className={cn(styles.image, IMAGE_WIDTHS[block.width ?? "wide"])}
+      className={cn(styles.image, IMAGE_WIDTHS[block.width || "wide"])}
     >
       <Image
-        alt={alt}
+        alt={image.alt ?? ""}
         className={styles.media}
-        height={image.height}
-        loader={contentImageLoader}
+        height={size.height}
+        loader={storyblokImageLoader}
         sizes="100vw"
-        src={image.url}
-        width={image.width}
+        src={image.filename}
+        width={size.width}
       />
       {block.caption ? <figcaption className={styles.caption}>{block.caption}</figcaption> : null}
     </figure>
@@ -265,7 +204,7 @@ function ImageBlockView({ block }: ImageBlockViewProps) {
 }
 
 interface QuoteBlockProps {
-  block: Quote;
+  block: CmsBlock<"quote">;
 }
 
 function QuoteBlock({ block }: QuoteBlockProps) {
@@ -280,13 +219,13 @@ function QuoteBlock({ block }: QuoteBlockProps) {
 }
 
 interface FeaturedSeriesBlockProps {
-  block: FeaturedSeries;
+  block: CmsBlock<"featuredSeries">;
   collections: CollectionWithThumbnail[];
 }
 
 function FeaturedSeriesBlock({ block, collections }: FeaturedSeriesBlockProps) {
-  const picked = (block.collections ?? []).flatMap(
-    (item) => collections.find(({ id }) => id === item.id) ?? [],
+  const picked = shopifyIds(block.collections).flatMap(
+    (collectionId) => collections.find(({ id }) => id === collectionId) ?? [],
   );
   if (picked.length === 0) return null;
   return (
@@ -306,12 +245,13 @@ function FeaturedSeriesBlock({ block, collections }: FeaturedSeriesBlockProps) {
 }
 
 interface FeaturedPrintBlockProps {
-  block: FeaturedPrint;
+  block: CmsBlock<"featuredPrint">;
   products: ProductCard[];
 }
 
 function FeaturedPrintBlock({ block, products }: FeaturedPrintBlockProps) {
-  const product = products.find(({ id }) => id === block.product?.id);
+  const productId = shopifyIds(block.product)[0];
+  const product = products.find(({ id }) => id === productId);
   if (!product) return null;
   const image = product.featuredImage;
   return (

@@ -1,16 +1,37 @@
-import type { ContentClient, Entry, ImproveBlock } from "@obelism/content";
+import type { ContentApiClient, Story, WithInlinedContent } from "@storyblok/api-client";
 
-import type {
-  FeaturedPrint,
-  FeaturedSeries,
-  Image,
-  Intro,
-  Quote,
-  Text,
-} from "@/content/content-types";
+import type { Schema } from "@/content/schema";
 
-export type CmsQuery<TEntry> = (client: ContentClient) => Promise<TEntry | null>;
+type CmsBlockName = Schema["blocks"]["name"];
 
-export type CmsBodyBlock = FeaturedPrint | FeaturedSeries | Image | Intro | Quote | Text;
+type ResolvedLinks = "url";
 
-export type CmsBodyEntry = Entry<{ body: (CmsBodyBlock | ImproveBlock<CmsBodyBlock>)[] | null }>;
+export type CmsClient = ContentApiClient<
+  Schema["blocks"],
+  Schema["fieldPlugins"],
+  false,
+  false,
+  true
+>;
+
+export type CmsBlock<TName extends CmsBlockName> = WithInlinedContent<
+  Extract<Schema["blocks"], { name: TName }>,
+  Schema["blocks"],
+  { fieldPlugins: Schema["fieldPlugins"]; links: ResolvedLinks }
+>;
+
+export type CmsStory<TName extends CmsBlockName> = Omit<Story, "content"> & {
+  content: CmsBlock<TName>;
+};
+
+export type CmsVersion = "draft" | "published";
+
+export type CmsQuery<TStory> = (client: CmsClient, version: CmsVersion) => Promise<TStory | null>;
+
+export type CmsBodyBlock = CmsBlock<
+  "featuredPrint" | "featuredSeries" | "image" | "intro" | "quote" | "text"
+>;
+
+export type CmsBodyEntry = CmsStory<"page"> | CmsStory<"printPage"> | CmsStory<"seriesPage">;
+
+export type ShopifyPluginValue = Schema["fieldPlugins"]["sb-shopify-v2"];

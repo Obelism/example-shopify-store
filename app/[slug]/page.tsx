@@ -24,8 +24,8 @@ export async function generateMetadata({ params }: PageProps<"/[slug]">): Promis
   const { slug } = await params;
   const page = slug === PLACEHOLDER_HANDLE ? null : await getCmsPage(slug);
   if (!page) return {};
-  const title = page.fields.title ?? page.name;
-  const description = page.fields.description ?? undefined;
+  const title = page.content.title || page.name;
+  const description = page.content.description || undefined;
   return {
     title,
     description,
@@ -54,7 +54,7 @@ async function ContentPageContent({ params, searchParams }: PageProps<"/[slug]">
     <CmsEntry published={published} query={pageQuery(slug)} required searchParams={searchParams}>
       {(entry) => (
         <article className={styles.article}>
-          <h1 className={styles.title}>{entry.fields.title}</h1>
+          <h1 className={styles.title}>{entry.content.title}</h1>
           <CmsBody entry={entry} />
         </article>
       )}

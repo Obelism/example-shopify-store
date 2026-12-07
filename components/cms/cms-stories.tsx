@@ -1,5 +1,3 @@
-import { editableCollection, editableProduct } from "@obelism/content";
-
 import { getPrintPage, getSeriesPage, printPageQuery, seriesPageQuery } from "@/lib/cms/server";
 
 import { CmsBody } from "./cms-body";
@@ -12,19 +10,16 @@ interface SeriesStoryProps {
   searchParams: SearchParams;
 }
 
-// The collection marker lets an editor on the site add a series page where there is none yet.
 export async function SeriesStory({ collection, searchParams }: SeriesStoryProps) {
   const published = await getSeriesPage(collection.id);
   return (
-    <div {...editableCollection(collection)}>
-      <CmsEntry
-        published={published}
-        query={seriesPageQuery(collection.id)}
-        searchParams={searchParams}
-      >
-        {(entry) => <CmsBody entry={entry} />}
-      </CmsEntry>
-    </div>
+    <CmsEntry
+      published={published}
+      query={seriesPageQuery(collection.id)}
+      searchParams={searchParams}
+    >
+      {(entry) => <CmsBody entry={entry} />}
+    </CmsEntry>
   );
 }
 
@@ -36,14 +31,8 @@ interface PrintStoryProps {
 export async function PrintStory({ product, searchParams }: PrintStoryProps) {
   const published = await getPrintPage(product.id);
   return (
-    <div {...editableProduct(product)}>
-      <CmsEntry
-        published={published}
-        query={printPageQuery(product.id)}
-        searchParams={searchParams}
-      >
-        {(entry) => <CmsBody entry={entry} />}
-      </CmsEntry>
-    </div>
+    <CmsEntry published={published} query={printPageQuery(product.id)} searchParams={searchParams}>
+      {(entry) => <CmsBody entry={entry} />}
+    </CmsEntry>
   );
 }

@@ -1,107 +1,153 @@
-import { ContentApiError, ContentClient, readPreviewParams } from "@obelism/content";
-import { readSiteToken } from "@obelism/content/site";
-import { cacheLife, cacheTag } from "next/cache";
-import { cookies, draftMode } from "next/headers";
+import { createHash, timingSafeEqual } from "node:crypto";
 
-import type { Page, PrintPage, SeriesPage } from "@/content/content-types";
+import { type CacheProvider, ClientError, createApiClient } from "@storyblok/api-client";
+import { cacheLife, cacheTag, io } from "next/cache";
 
-import { HOME_PATH } from "./index";
-import type { CmsQuery } from "./types";
+import type { Schema } from "@/content/schema";
+
+import { HOME_PATH, shopifyIds } from "./index";
+import type { CmsClient, CmsQuery, CmsStory, ShopifyPluginValue } from "./types";
+
+type Region = NonNullable<Parameters<typeof createApiClient>[0]["region"]>;
 
 type SearchParams = Record<string, string | string[] | undefined>;
 
-const space = process.env.CONTENT_SPACE_ID;
-const environment = process.env.CONTENT_ENVIRONMENT;
+// Next's cache is the only one, so `revalidateTag("cms")` serves what Storyblok has now.
+const NO_CACHE: CacheProvider = {
+  async flush() {},
+  async get() {
+    return undefined;
+  },
+  async set() {},
+};
 
-const delivery = new ContentClient({
-  environment,
-  space,
-  // Required at dev, build and start by lib/config/server.ts; `next typegen` loads this without it.
-  token: process.env.CONTENT_DELIVERY_TOKEN ?? "",
-});
+function createClient(accessToken: string, init?: RequestInit): CmsClient {
+  return createApiClient({
+    accessToken,
+    cache: { provider: NO_CACHE },
+    circularRelations: false,
+    fetch: init ? (input, options) => fetch(input, { ...options, ...init }) : undefined,
+    inlineLinks: true,
+    region: (process.env.STORYBLOK_REGION ?? "eu") as Region,
+    throwOnError: false,
+  }).withTypes<Schema>();
+}
+
+// Required at dev, build and start by lib/config/server.ts; `next typegen` loads this without it.
+const delivery = createClient(process.env.STORYBLOK_PUBLIC_TOKEN ?? "");
+
+function ofType<TName extends "page" | "printPage" | "seriesPage">(
+  story: { content: { component: string } } | undefined,
+  name: TName,
+): CmsStory<TName> | null {
+  return story?.content.component === name ? (story as unknown as CmsStory<TName>) : null;
+}
 
 export const pageQuery =
-  (path: string): CmsQuery<Page> =>
-  (client) =>
-    client.getPage<Page>(path, { depth: 2 });
-
-export const seriesPageQuery =
-  (collectionId: string): CmsQuery<SeriesPage> =>
-  (client) =>
-    client.getFirstEntry<SeriesPage>({
-      contentType: "seriesPage",
-      depth: 2,
-      fields: { collection: collectionId },
+  (path: string): CmsQuery<CmsStory<"page">> =>
+  async (client, version) => {
+    const { data, error } = await client.stories.get(path, {
+      query: { resolve_links: "url", version },
     });
+    if (error instanceof ClientError && error.response.status === 404) return null;
+    if (error) throw error;
+    return ofType(data?.story, "page");
+  };
 
-export const printPageQuery =
-  (productId: string): CmsQuery<PrintPage> =>
-  (client) =>
-    client.getFirstEntry<PrintPage>({
-      contentType: "printPage",
-      depth: 2,
-      fields: { product: productId },
+function storyByShopifyId<TName extends "printPage" | "seriesPage">(
+  contentType: TName,
+  folder: string,
+  field: (story: CmsStory<TName>) => ShopifyPluginValue | null | undefined,
+  id: string,
+): CmsQuery<CmsStory<TName>> {
+  return async (client, version) => {
+    const { data, error } = await client.stories.list({
+      query: {
+        content_type: contentType,
+        per_page: 100,
+        resolve_links: "url",
+        starts_with: `${folder}/`,
+        version,
+      },
     });
-
-export async function getCmsPage(path: string): Promise<Page | null> {
-  "use cache: remote";
-  cacheLife("max");
-  cacheTag("cms");
-  return pageQuery(path)(delivery);
+    if (error) throw error;
+    for (const candidate of data?.stories ?? []) {
+      const story = ofType(candidate, contentType);
+      if (story && shopifyIds(field(story))[0] === id) return story;
+    }
+    return null;
+  };
 }
 
-export async function getSeriesPage(collectionId: string): Promise<SeriesPage | null> {
+export const seriesPageQuery = (collectionId: string) =>
+  storyByShopifyId("seriesPage", "collections", (story) => story.content.collection, collectionId);
+
+export const printPageQuery = (productId: string) =>
+  storyByShopifyId("printPage", "products", (story) => story.content.product, productId);
+
+export async function getCmsPage(path: string): Promise<CmsStory<"page"> | null> {
   "use cache: remote";
   cacheLife("max");
   cacheTag("cms");
-  return seriesPageQuery(collectionId)(delivery);
+  return pageQuery(path)(delivery, "published");
 }
 
-export async function getPrintPage(productId: string): Promise<PrintPage | null> {
+export async function getSeriesPage(collectionId: string): Promise<CmsStory<"seriesPage"> | null> {
   "use cache: remote";
   cacheLife("max");
   cacheTag("cms");
-  return printPageQuery(productId)(delivery);
+  return seriesPageQuery(collectionId)(delivery, "published");
+}
+
+export async function getPrintPage(productId: string): Promise<CmsStory<"printPage"> | null> {
+  "use cache: remote";
+  cacheLife("max");
+  cacheTag("cms");
+  return printPageQuery(productId)(delivery, "published");
 }
 
 export async function getCmsPagePaths(): Promise<string[]> {
   "use cache: remote";
   cacheLife("max");
   cacheTag("cms");
-  const { items } = await delivery.getEntries<Page>({ contentType: "page", limit: 100 });
-  return items.flatMap((entry) => (entry.path && entry.path !== HOME_PATH ? [entry.path] : []));
-}
-
-// Drafts come only with the editor's own token: the canvas's `cms_token`, or the site-editing cookie in draft mode. `cms_preview` alone proves nothing.
-async function getDraftClient(searchParams: SearchParams): Promise<ContentClient | null> {
-  // Without a space and environment the API would accept a token from any space.
-  if (!space || !environment) return null;
-  const preview = readPreviewParams(searchParams);
-  let token = preview?.token ?? null;
-  if (!token && (await draftMode()).isEnabled) token = readSiteToken(await cookies()) ?? null;
-  if (!token) return null;
-  return new ContentClient({
-    environment,
-    init: { cache: "no-store" },
-    release: preview?.release ?? undefined,
-    space,
-    token,
+  const { data, error } = await delivery.stories.list({
+    query: { content_type: "page", excluding_fields: "body", per_page: 100, version: "published" },
   });
+  if (error) throw error;
+  return (data?.stories ?? []).flatMap((story) =>
+    story.full_slug && story.full_slug !== HOME_PATH ? [story.full_slug] : [],
+  );
 }
 
-export async function readDraft<TEntry>(
+const PREVIEW_TOKEN_MAX_AGE = 3600;
+
+function param(searchParams: SearchParams, key: string): string | undefined {
+  const value = searchParams[key];
+  return Array.isArray(value) ? value[0] : value;
+}
+
+// The Visual Editor signs its preview URLs with the space's preview token; `_storyblok` alone proves nothing.
+function hasValidPreviewToken(searchParams: SearchParams): boolean {
+  const spaceId = process.env.STORYBLOK_SPACE_ID;
+  const previewToken = process.env.STORYBLOK_PREVIEW_TOKEN;
+  if (!spaceId || !previewToken) return false;
+  const space = param(searchParams, "_storyblok_tk[space_id]");
+  const timestamp = param(searchParams, "_storyblok_tk[timestamp]");
+  const token = param(searchParams, "_storyblok_tk[token]");
+  if (space !== spaceId || !timestamp || !token || !/^[\da-f]{40}$/i.test(token)) return false;
+  const issuedAt = Number(timestamp);
+  if (!Number.isInteger(issuedAt) || issuedAt <= Date.now() / 1000 - PREVIEW_TOKEN_MAX_AGE)
+    return false;
+  const expected = createHash("sha1").update(`${spaceId}:${previewToken}:${timestamp}`).digest();
+  return timingSafeEqual(Buffer.from(token, "hex"), expected);
+}
+
+export async function readDraft<TStory>(
   searchParams: SearchParams,
-  query: CmsQuery<TEntry>,
-): Promise<{ entry: TEntry | null } | null> {
-  const client = await getDraftClient(searchParams);
-  if (!client) return null;
-  try {
-    return { entry: await query(client) };
-  } catch (error) {
-    if (error instanceof ContentApiError && error.status === 401) {
-      console.warn("Content refused the draft token: 401");
-      return null;
-    }
-    throw error;
-  }
+  query: CmsQuery<TStory>,
+): Promise<{ entry: TStory | null } | null> {
+  await io();
+  if (!hasValidPreviewToken(searchParams)) return null;
+  const client = createClient(process.env.STORYBLOK_PREVIEW_TOKEN ?? "", { cache: "no-store" });
+  return { entry: await query(client, "draft") };
 }
