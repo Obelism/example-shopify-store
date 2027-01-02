@@ -97,7 +97,13 @@ function customerHandlers(
 
 export const config = {
   matcher: [
-    // Only named static and metadata files skip the proxy: Shopify's dotted routes and `.md` mirrors must still match.
-    "/((?!_next/static|_next/image|_next/data|_vercel|apple-icon\\.png$|favicon\\.ico$|icon\\.svg$|icons/|llms\\.txt$|manifest\\.webmanifest$|og-default\\.png$|robots\\.txt$|sitemap\\.xml$|sitemap/).*)",
+    {
+      // Only named static and metadata files skip the proxy: Shopify's dotted routes and `.md` mirrors must still match.
+      source:
+        "/((?!_next/static|_next/image|_next/data|_vercel|api/revalidate$|api/webhooks/|apple-icon\\.png$|favicon\\.ico$|icon\\.svg$|icons/|llms\\.txt$|manifest\\.webmanifest$|og-default\\.png$|robots\\.txt$|sitemap\\.xml$|sitemap/).*)",
+      missing: [{ key: "next-router-prefetch", type: "header" }],
+    },
+    // Prefetches of filtered and sorted collections still need the rewrite to `refine`.
+    "/collections/:path*",
   ],
 };
